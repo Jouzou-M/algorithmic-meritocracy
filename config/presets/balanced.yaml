@@ -1,0 +1,28 @@
+# Balanced: equal weight on history, early signal, and quality
+# This is the "neutral" configuration — no single signal dominates.
+algorithm:
+  alpha: 0.33
+  beta: 0.33
+  gamma: 0.34
+  noise_std: 0.1
+
+population:
+  n_creators: 1000
+  n_users: 10000
+  categories: ["comedy", "education", "music", "lifestyle", "tech"]
+  quality_distribution: "beta"
+  quality_beta_a: 2.0
+  quality_beta_b: 5.0
+  follower_power_law_alpha: 2.0
+  follower_min: 100
+  consistency_mean: 0.10
+  consistency_std: 0.03
+  user_noise_mean: 0.1
+  user_noise_std: 0.02
+
+n_timesteps: 100
+random_seed: 42
+early_sample_fraction: 0.01
+attention_budget_per_user: 10
+experiment_name: "balanced"
+output_dir: "output"

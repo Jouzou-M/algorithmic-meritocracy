@@ -1,0 +1,28 @@
+output/
+!docs/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.claude/
+.planning/
+
+# Submissions (contain CID / personal identifiers)
+*.zip
+
+# LaTeX build artifacts
+paper/*.aux
+paper/*.bbl
+paper/*.blg
+paper/*.log
+paper/*.out
+paper/*.toc
+paper/*.fls
+paper/*.fdb_latexmk
+paper/*.synctex.gz
+paper/bibtex_*.txt
+paper/compile_*.txt
+paper/pass*_*.txt

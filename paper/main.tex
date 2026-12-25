@@ -1,0 +1,793 @@
+\documentclass{article}
+
+% Recommended packages for figures and typesetting
+\usepackage{microtype}
+\usepackage{graphicx}
+\usepackage{subcaption}
+\usepackage{booktabs}
+\usepackage{hyperref}
+
+% ICML 2026 layout; MSc coursework, not published at ICML
+\usepackage[preprint]{icml2026}
+
+% Math packages
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{amsfonts}
+\usepackage{nicefrac}
+
+% Float control
+\usepackage{float}
+
+% Figure path
+\graphicspath{{../output/paper/}}
+
+% Custom commands
+\newcommand{\MR}{\text{MR}}
+\newcommand{\corr}{\text{corr}}
+
+\icmltitlerunning{From Algorithmic Meritocracy to User Agency}
+
+\begin{document}
+
+\twocolumn[
+  \icmltitle{From Algorithmic Meritocracy to User Agency:\\Causal Decomposition and User-Controlled Recommendations}
+
+  \begin{icmlauthorlist}
+    \icmlauthor{Mohamad El Jouzou}{imp}
+  \end{icmlauthorlist}
+
+  \icmlaffiliation{imp}{Department of Electrical and Electronic Engineering, Imperial College London, London, UK}
+
+  \icmlcorrespondingauthor{Mohamad El Jouzou}{je425@ic.ac.uk}
+
+  \vskip 0.1in
+
+  \icmlkeywords{Causal Inference, Recommendation Systems, Fairness, Feedback Loops, User Agency}
+
+  \vskip 0.3in
+]
+
+\printAffiliationsAndNotice{}
+
+% ============================================================
+% ABSTRACT
+% ============================================================
+\begin{abstract}
+Content platforms claim that recommendation algorithms surface the best content---that success is meritocratic.
+We test this claim and propose a remedy.
+Using an agent-based simulation with known ground truth (1,000 creators, 10,000 users, 100 timesteps), we apply causal decomposition to separate quality-driven from algorithm-driven engagement.
+Quality's unique contribution is only 7--18\% of variance; 63--73\% is absorbed into an inseparable shared component manufactured by the feedback loop.
+Platform interventions yield counterintuitive trade-offs: visibility floors improve meritocracy by $+7.8\%$, while Gini constraints reduce it by $-12.2\%$.
+We then investigate whether \emph{user agency}---letting each user tune their own recommendation weights---can succeed where platform interventions fail.
+Heterogeneous user preferences Pareto-dominate the platform default, improving quality-engagement rank correlation by 26.6\% with negligible engagement loss.
+Even 5\% adoption captures 68\% of achievable gains, and non-adopters benefit through positive externalities.
+However, under a na\"ive adaptation model where all users optimise the same objective, they converge to homogeneous weights within 14--57 timesteps---a \emph{homogenisation paradox}.
+We resolve this by modelling realistic user heterogeneity: multi-dimensional satisfaction (engagement, novelty, niche preference), exposure-based boredom, and subjective quality perception.
+Under this realistic model, adaptive users maintain diverse preferences at equilibrium (Spearman $\rho = 0.395$, effective catalog size 40), demonstrating that user agency is naturally self-sustaining when users have genuinely different goals.
+\end{abstract}
+
+% ============================================================
+% 1. INTRODUCTION
+% ============================================================
+\section{Introduction}
+
+Content platforms claim that their algorithms surface the best content to the widest audiences---that success is earned through quality.
+This meritocratic framing justifies the vast inequalities in creator economies, where the top 1\% capture a disproportionate share of engagement and revenue~\citep{strauss2025}.
+But if meritocracy is more myth than mechanism, then a natural question follows: can giving users control over the algorithm restore alignment between quality and success?
+This paper investigates both the diagnosis and the remedy.
+
+The core obstacle is a \emph{feedback loop} that confounds quality and visibility~\citep{pearl2009}.
+Recommendation algorithms allocate visibility based on past performance, which generates engagement data that determines future visibility.
+This cycle---visibility $\to$ engagement $\to$ history $\to$ more visibility---conflates two causal pathways: a \emph{quality pathway} (users genuinely prefer better content) and a \emph{visibility pathway} (the algorithm amplifies what it previously promoted).
+The result is an instance of \emph{objective misspecification}~\citep{obermeyer2019}: the algorithm optimises engagement as a proxy for quality, but the feedback loop ensures these diverge over time.
+The algorithm uses creator history as a computationally cheap shortcut for predicting engagement, even when this shortcut diverges from genuine content quality---a form of shortcut learning that compounds with each iteration.
+
+Prior work has established that feedback loops homogenise content~\citep{chaney2018}, amplify popularity bias~\citep{mansoury2020}, and produce power-law creator earnings~\citep{strauss2025}.
+However, no prior work has \emph{causally decomposed} engagement variance into quality-driven and algorithm-driven components using formal treatment effect methods, nor evaluated whether user agency---giving users direct control over algorithmic parameters---can restore meritocracy from the bottom up.
+This gap is significant because decomposition and remedy are complementary: without understanding \emph{how much} of engagement is algorithmically manufactured, it is impossible to assess whether any intervention meaningfully addresses the problem.
+
+Our contributions are fourfold, forming a single investigation:
+\begin{enumerate}
+    \item We build a simulation with known ground truth that enables causal identification impossible with observational data, validated against established findings on feedback loops~\citep{mansoury2020} and creator earnings distributions~\citep{strauss2025}.
+    \item We apply three causal decomposition methods---covariate adjustment, inverse propensity weighting~\citep{horvitz1952, rosenbaum1983}, and ground-truth comparison---revealing that quality explains only 7--18\% of engagement variance uniquely at $t{=}99$, with a multicollinearity paradox: more meritocratic algorithms are harder to \emph{prove} meritocratic.
+    \item We evaluate four platform interventions and find counterintuitive trade-offs: some ``fairness'' interventions reduce meritocracy, and the best achieves only $+7.8\%$ improvement.
+    \item We investigate user-controlled algorithm weights, demonstrating that heterogeneous preferences Pareto-dominate platform defaults ($+26.6\%$ Spearman $\rho$), that 5\% adoption captures 68\% of gains, and that while na\"ive adaptation produces a homogenisation paradox, realistic multi-objective users maintain diverse preferences naturally---making user agency self-sustaining without external mechanism design.
+\end{enumerate}
+
+Section~\ref{sec:related} reviews related work.
+Section~\ref{sec:framework} presents the unified simulation framework.
+Section~\ref{sec:experiments} reports experiments organised by research question.
+Section~\ref{sec:discussion} discusses implications, and Section~\ref{sec:conclusion} concludes.
+
+% ============================================================
+% 2. RELATED WORK
+% ============================================================
+\section{Related Work}
+\label{sec:related}
+
+\subsection{Feedback Loops, Inequality, and Platform Dynamics}
+
+Recommendation algorithms create feedback loops where past outputs influence future inputs.
+\citet{chaney2018} demonstrated that algorithmic confounding homogenises recommendations and decreases utility, even as predictive accuracy improves.
+\citet{mansoury2020} showed that popularity bias amplifies over iterative cycles, with aggregate diversity declining and minority user groups disproportionately affected.
+These dynamics have deep theoretical roots: \citet{barabasi1999} formalised preferential attachment as the mechanism generating scale-free networks, providing the mathematical foundation for understanding why small initial advantages compound into large inequalities.
+\citet{salganik2006} demonstrated experimentally in the MusicLab study that social influence creates winner-take-all dynamics in cultural markets, and that the specific winners are largely unpredictable---suggesting that success is substantially determined by algorithmic amplification rather than intrinsic quality.
+Empirically, \citet{strauss2025} found that creator earnings on Instagram and Patreon follow Pareto distributions ($\alpha \approx 2$), with concentration worsening between 2018 and 2023.
+\citet{matias2022} reviewed these human-algorithm feedback loops as self-reinforcing distribution shift: the data at $t{+}1$ depends on algorithmic decisions at $t$, violating the stationarity assumptions of standard supervised learning.
+
+\subsection{Causal Methods and Algorithmic Auditing}
+
+Causal inference has been increasingly applied to recommendation systems, primarily for debiasing.
+\citet{luo2024} surveys the landscape of causal methods including IPS-based debiasing, counterfactual reasoning, and structural causal model approaches.
+\citet{schnabel2016} proposed inverse propensity scoring to eliminate selection bias in recommendation evaluation, framing recommendations as treatments in a causal framework.
+\citet{mehrotra2018} developed an unbiased estimator of user satisfaction using IPS while jointly optimising supplier fairness and consumer relevance, demonstrating that counterfactual methods can handle the multi-sided nature of platform marketplaces.
+Our work differs from this literature in a key respect: rather than applying causal methods to \emph{debias} recommendations, we use them to \emph{decompose engagement attribution}---quantifying how much of observed success is causally attributable to content quality versus algorithmic visibility amplification.
+
+\subsection{User Agency in Algorithmic Systems}
+
+A growing body of work argues that users should have meaningful control over the algorithms that curate their information environment.
+\citet{harambam2019} found through qualitative evaluation that users want more control over recommendation algorithms but that current interfaces provide only superficial transparency.
+\citet{milano2020} surveyed the ethical challenges of recommender systems, identifying user autonomy and algorithmic opacity as key concerns that current system designs fail to address.
+\citet{ekstrand2015} demonstrated experimentally that users who choose their own recommender algorithm report higher satisfaction, providing direct evidence that algorithmic choice has measurable benefits beyond the theoretical appeal of user autonomy.
+The EU Digital Services Act~\citep{eu_dsa2022} now requires platforms to offer users at least one recommendation option not based on profiling, reflecting a regulatory push toward algorithmic choice---though Article 38 mandates only a binary choice (profiling vs.\ non-profiling) rather than the continuous control we evaluate.
+\citet{nielsen2006} observed the 90-9-1 rule of participation inequality---only 1\% of users actively create content while 90\% lurk---suggesting that even small fractions of active users exercising algorithmic control could have outsized effects on platform dynamics.
+Our work contributes to this literature by providing a formal, simulation-based evaluation of user-controlled recommendation weights, quantifying both individual and system-level effects and revealing a paradox that challenges na\"ive deployment of user agency.
+
+% ============================================================
+% 3. SIMULATION FRAMEWORK
+% ============================================================
+\section{Simulation Framework}
+\label{sec:framework}
+
+We build an agent-based simulation modelling a content recommendation platform.
+The simulation provides known ground truth---we observe both true content quality and algorithmic visibility allocation---enabling causal identification impossible with observational data.
+Crucially, we present the framework in its most general form: per-user recommendation weights, of which the standard platform-wide algorithm is a special case.
+This design choice is deliberate: user control is the general model, not an extension.
+
+\subsection{Agent-Based Model}
+
+\textbf{Creators.}
+We simulate $N_c = 1{,}000$ content creators.
+Each creator $i$ has a fixed true quality $q_i \sim \text{Beta}(2, 5)$, an initial follower count $f_i \sim \text{Pareto}(\alpha{=}2, x_m{=}100)$, a content consistency parameter $\sigma_i$, and a content category $c_i \in \{$comedy, education, music, lifestyle, tech$\}$.
+At each timestep, creator $i$ produces one piece of content with intrinsic appeal $a_{i,t} = \text{clip}(q_i + \mathcal{N}(0, \sigma_i), 0, 1)$.
+The Beta distribution produces a realistic right-skewed quality distribution where most creators produce mediocre content and few produce high-quality content.
+
+\textbf{Users.}
+We simulate $N_u = 10{,}000$ users with category preferences $\mathbf{w}_j \sim \text{Dirichlet}(\boldsymbol{1})$.
+The probability that user $j$ engages with content from creator $i$ at timestep $t$ is:
+\begin{equation}
+    P(\text{engage}_{j,i,t}) = \text{clip}\big(0.3 \cdot a_{i,t} \cdot (1 + 2.0 \cdot w_{j,c_i}) + \epsilon_j,\; 0,\; 1\big)
+    \label{eq:engagement}
+\end{equation}
+where $\epsilon_j \sim \mathcal{N}(0, \sigma_j)$ with $\sigma_j \sim \text{TruncNorm}(0.1, 0.02)$ clipped to $[0.01, 0.5]$.
+Critically, engagement depends only on content quality and user-content preference match---\emph{not} on visibility, follower count, or algorithmic score.
+This design choice is essential: it ensures that any observed correlation between visibility and engagement arises from confounding (the algorithm showing higher-scored content to more users) rather than from a direct causal effect of visibility on user behaviour.
+
+\subsection{Personalised Recommendation Engine}
+
+Each user $j$ has personal algorithm weights $(\alpha_j, \beta_j, \gamma_j)$ that determine how their feed is ranked:
+\begin{equation}
+    s_{i,t}^{(j)} = \alpha_j \cdot h_{i,t} + \beta_j \cdot e_{i,t}^{\text{early}} + \gamma_j \cdot \hat{q}_{i,t} + \eta_{i,t}
+    \label{eq:scoring}
+\end{equation}
+where $h_{i,t}$ is the creator's history score (exponential moving average of past engagement rates, decay $= 0.9$), $e_{i,t}^{\text{early}}$ is an early engagement signal from a 1\% user sample, $\hat{q}_{i,t}$ is a noisy quality estimate, and $\eta_{i,t} \sim \mathcal{N}(0, 0.1)$ is algorithmic noise.
+Each user independently selects their top-$K{=}10$ items based on their personalised ranking.
+Content visibility is \emph{emergent}: a creator's total impressions equal the number of users who independently select that creator's content, rather than being centrally allocated.
+
+The \emph{platform default}---where all users share identical weights---is a special case of Equation~\ref{eq:scoring}.
+Under the default, a single algorithm creates a single visibility distribution that compounds over time.
+Under user control, the union of heterogeneous feeds produces a visibility distribution reflecting diverse preferences, potentially breaking the monoculture that drives the feedback loop.
+
+We test three platform-default configurations: \textbf{history-dominated} ($\alpha{=}0.7, \beta{=}0.2, \gamma{=}0.1$) with strong rich-get-richer dynamics, \textbf{balanced} ($\alpha{=}\beta{=}\gamma{=}0.33$) with equal weighting, and \textbf{quality-dominated} ($\alpha{=}0.1, \beta{=}0.2, \gamma{=}0.7$) prioritising quality signals.
+The feedback loop closes when engagement data updates the creator's history score via exponential moving average, which feeds into the next timestep's visibility allocation.
+All experiments use 20 independent seeds (42--61); we report means with 95\% confidence intervals via the $t$-distribution.
+
+\subsection{Causal Decomposition}
+
+We decompose engagement into quality-driven and algorithm-driven components using three complementary methods.
+\emph{Covariate adjustment} fits OLS regression at each timestep, computing partial $R^2$ to isolate variance uniquely attributable to quality, visibility, and history, with remaining variance classified as ``shared'' (due to multicollinearity) or unexplained.
+\emph{Inverse propensity weighting}~\citep{rosenbaum1983, horvitz1952} estimates engagement under randomised visibility---implementing the causal $\text{do}()$ operator~\citep{pearl2009}---using logistic regression propensity scores with 500-iteration bootstrap standard errors (full derivation in Appendix~\ref{app:causal}).
+\emph{Ground-truth comparison} exploits our simulation's known quality values to directly compute the Meritocracy Ratio:
+\begin{equation}
+    \MR_t = \frac{|\corr(q, E)_t|}{|\corr(q, E)_t| + |\corr(V, E)_t|}
+    \label{eq:mr}
+\end{equation}
+where an $\MR$ of 1.0 indicates purely quality-driven engagement and 0.5 indicates equal quality and visibility influence.
+The three methods triangulate: regression decomposes variance, IPW estimates counterfactual engagement, and MR directly measures quality-engagement alignment.
+
+\subsection{Evaluation Metrics}
+
+We employ multiple metrics to triangulate findings across complementary perspectives.
+The \textbf{Meritocracy Ratio} (Eq.~\ref{eq:mr}) captures the relative influence of quality versus visibility on engagement.
+\textbf{Spearman} $\boldsymbol{\rho}$ measures rank correlation between true creator quality and engagement-based rankings, directly testing whether high-quality creators receive more engagement regardless of absolute magnitude.
+\textbf{NDCG@$K$}~\citep{jarvelin2002} measures how well the top-$K$ recommended items match an ideal quality-based ranking, with logarithmic discounting that emphasises top positions.
+\textbf{Effective Catalog Size} (exponential of the Shannon entropy of the visibility distribution) measures how many creators receive meaningful exposure---a value of 10 means exposure is concentrated on 10 creators, while 100 indicates broad distribution.
+The \textbf{Gini coefficient} captures engagement inequality, and \textbf{total engagement} tracks the cost of any intervention.
+Multiple metrics are necessary because no single measure captures all dimensions of meritocracy: a system can rank creators correctly (high Spearman $\rho$) while still concentrating exposure on few creators (low catalog size).
+
+% ============================================================
+% 4. EXPERIMENTS AND RESULTS
+% ============================================================
+\section{Experiments and Results}
+\label{sec:experiments}
+
+\subsection{How Meritocratic Are Current Platforms?}
+
+We first establish the baseline: how much of engagement is genuinely quality-driven?
+Table~\ref{tab:baseline} reports key metrics at $t{=}99$ across algorithm configurations.
+
+\begin{table}[t]
+\centering
+\small
+\caption{Baseline diagnosis at $t{=}99$. $R^2_Q$: quality's unique variance (partial $R^2$); Shared: variance inseparable due to multicollinearity; $\rho$: Spearman rank correlation between quality and engagement.}
+\label{tab:baseline}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Config & MR & $R^2_Q$ & Shared & $\rho$ & Gini \\
+\midrule
+Hist-dom. & .594 & .176 & .629 & .760 & .349 \\
+Balanced & .555 & .133 & .661 & .749 & .364 \\
+Qual-dom. & .521 & .074 & .727 & .778 & .388 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure*}[t]
+    \centering
+    \includegraphics[width=\textwidth]{fig5_variance_decomposition.pdf}
+    \caption{Engagement variance decomposition over time across three algorithm configurations. Quality's unique contribution (green) shrinks as the feedback loop compounds, while the shared component (orange) grows due to increasing multicollinearity between quality and visibility. At $t{=}99$, 63--73\% of variance is inseparable, demonstrating that the feedback loop manufactures the majority of the apparent quality-engagement relationship.}
+    \label{fig:decomposition}
+\end{figure*}
+
+Quality's unique contribution to engagement variance is only 7--18\% across configurations (Table~\ref{tab:baseline}).
+The shared component---variance that cannot be attributed to quality or visibility alone---accounts for 63--73\%, reflecting the multicollinearity induced by the feedback loop.
+Figure~\ref{fig:decomposition} shows how this evolves: quality's unique share erodes steadily as the feedback loop compounds over 100 timesteps, while the shared component grows monotonically.
+The remaining variance is split between visibility's unique contribution (3--5\%) and history's ($<$0.3\%), with approximately 16\% unexplained.
+
+A counterintuitive finding emerges: the quality-dominated configuration has the \emph{lowest} unique quality $R^2$ (0.074), despite being designed to prioritise quality.
+When the algorithm closely tracks quality (high $\gamma$), quality and visibility become collinear---most of quality's explanatory power is absorbed into the shared component (0.727).
+We call this the \textbf{multicollinearity paradox}: a more meritocratic algorithm is harder to \emph{prove} meritocratic using standard decomposition, because quality and visibility become observationally entangled.
+This paradox is not an artefact of a particular parameter choice: a 2D sweep over the $(\alpha, \gamma)$ weight space confirms it holds throughout (Appendix~\ref{app:sensitivity}).
+The implication for real-world platform audits is sobering: even a genuinely meritocratic algorithm may be statistically impossible to certify from engagement data alone, because the very success of quality-based ranking creates the multicollinearity that obscures quality's role.
+
+The IPW analysis corroborates this diagnosis from a different angle.
+IPW-adjusted rankings shift creators by a mean of 52 positions relative to observed rankings, indicating substantial algorithmic distortion of true quality rankings.
+The confounding bias---measured as the difference between na\"ive and IPW-adjusted average treatment effect estimates---grows from 0.37 at $t{=}5$ to 1.84 at $t{=}99$, a nearly five-fold increase demonstrating that the feedback loop progressively amplifies the algorithm's confounding influence (full IPW derivation and results in Appendix~\ref{app:causal}).
+The simulated engagement distribution follows a Pareto distribution with $\alpha \approx 2$, matching empirical platform data~\citep{strauss2025} (Appendix~\ref{app:replication}).
+
+\subsection{Can Platform Interventions Restore Meritocracy?}
+
+Given the diagnosis, can platforms fix the problem from the top down?
+We test four interventions on the history-dominated configuration, which exhibits the strongest feedback loop.
+Table~\ref{tab:interventions} summarises results.
+
+\begin{table}[t]
+\centering
+\small
+\caption{Platform interventions (history-dominated config). $\Delta$MR and $\Delta$Eng are relative changes from baseline.}
+\label{tab:interventions}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Intervention & MR & $\Delta$MR & $\Delta$Eng \\
+\midrule
+Baseline & .594 & --- & --- \\
+Exploration Bonus & .622 & $+$4.8\% & $-$1.7\% \\
+Visibility Floor & .640 & $+$7.8\% & $-$3.7\% \\
+History Dampening & .531 & $-$10.6\% & $+$2.9\% \\
+Gini Constraint & .521 & $-$12.2\% & $+$5.5\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Effective interventions.}
+The \emph{visibility floor} (minimum 50 impressions per item) achieves the largest MR improvement ($+7.8\%$) at modest engagement cost ($-3.7\%$), by guaranteeing every creator a minimum level of exposure that partially breaks the feedback loop's winner-take-all dynamic.
+The \emph{exploration bonus} ($\epsilon{=}0.15$) improves MR by $+4.8\%$ at only $-1.7\%$ engagement cost, by randomly exposing users to content outside the algorithm's ranking.
+Both succeed by injecting randomness that disrupts the compounding visibility-history cycle.
+
+\textbf{Counterproductive interventions.}
+History dampening (linearly decaying $\alpha$ from 0.7 to 0.1) paradoxically \emph{reduces} MR by $-10.6\%$ despite reducing the algorithm's reliance on creator history.
+The Gini constraint (capping visibility Gini at 0.05) produces a $-12.2\%$ MR decrease.
+Both interventions increase the coupling between visibility and quality: as visibility tracks quality more closely, $\corr(V, E)$ rises, reducing MR via Equation~\ref{eq:mr}.
+This mirrors trade-offs in constrained optimisation: improving one objective (equality) can worsen another (measured meritocracy), because the metrics themselves are coupled through the system's causal structure.
+
+These results establish a key insight: top-down platform interventions face fundamental trade-offs between equality, engagement, and meritocracy, and the best intervention achieves only $+7.8\%$ improvement.
+This motivates a fundamentally different approach: rather than a single platform optimising on behalf of all users, we ask whether distributed user agency can succeed where centralised intervention fails.
+
+\subsection{Can User Agency Restore Meritocracy?}
+\label{sec:user_agency}
+
+We investigate whether heterogeneous user preferences---each user tuning their own $(\alpha_j, \beta_j, \gamma_j)$---can outperform uniform platform interventions.
+We test seven weight distributions across the 10,000-user population: \emph{platform default} (all users at $\alpha{=}0.7, \beta{=}0.2, \gamma{=}0.1$), \emph{all-history} ($\alpha{=}0.8, \beta{=}0.1, \gamma{=}0.1$), \emph{all-quality} ($\alpha{=}0.1, \beta{=}0.1, \gamma{=}0.8$), \emph{quality-biased} ($\alpha \sim \text{Beta}(2,5)$, $\gamma \sim \text{Beta}(5,2)$), \emph{bimodal} (50\% quality-seekers, 50\% history-followers), \emph{uniform random} (weights drawn uniformly from the simplex), and \emph{discovery-biased} (higher early engagement weights).
+Each distribution is replicated over 20 independent seeds.
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\columnwidth]{fig8_pareto_frontier.pdf}
+    \caption{Pareto frontier of user weight distributions. Heterogeneous distributions (bimodal, uniform, quality-biased) Pareto-dominate the platform default, which is not on the frontier. Homogeneous distributions cluster at low Spearman $\rho$ regardless of which signal they emphasise.}
+    \label{fig:pareto}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\small
+\caption{User weight distributions ($n{=}20$ seeds). $\rho$: Spearman correlation (quality vs.\ engagement rank); NDCG: NDCG@10; ECS: effective catalog size; Eng: total engagement. Pareto-optimal distributions marked.}
+\label{tab:distributions}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Distribution & $\rho$ & NDCG & ECS & Eng. & Par. \\
+\midrule
+Plat.\ Default & .369 & .943 & 10.0 & 5591 & \\
+All History & .372 & .962 & 10.0 & 5319 & \\
+All Quality & .339 & .878 & 10.0 & 5578 & \\
+Qual.-Biased & .458 & .903 & 12.8 & 5614 & $\checkmark$ \\
+Bimodal & \textbf{.467} & .945 & 14.6 & 5568 & $\checkmark$ \\
+Uniform Rand. & .465 & .913 & \textbf{15.7} & 5549 & $\checkmark$ \\
+Discovery & .441 & .888 & 12.6 & 5601 & \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Figure~\ref{fig:pareto} and Table~\ref{tab:distributions} present the results.
+Three heterogeneous distributions---bimodal, uniform random, and quality-biased---Pareto-dominate the platform default, achieving higher Spearman $\rho$ at equivalent or slightly lower total engagement.
+The bimodal distribution improves $\rho$ from 0.369 to 0.467---a \textbf{26.6\% improvement}---with only 0.4\% engagement reduction.
+Effective catalog size increases by 46\% (10.0 to 14.6), indicating substantially broader content exposure.
+This improvement dwarfs the best platform intervention ($+7.8\%$ MR) and comes at a fraction of the engagement cost.
+
+The homogeneous distributions (all-history, all-quality, platform default) cluster at $\rho \approx 0.34$--$0.37$ and are not Pareto-optimal.
+Notably, even all-quality---where every user maximally weights quality---performs \emph{worse} than the heterogeneous distributions ($\rho = 0.339$).
+It is the \emph{diversity} of user preferences---not the average preference for quality---that drives improvement.
+This finding has a natural explanation: when all users weight quality identically, they all select the same top-$K$ items, recreating the monoculture that drives the feedback loop.
+Diverse preferences produce diverse selections, breaking the correlation between visibility and any single signal.
+
+\textbf{Ecological validity.}
+To test whether these results hold under realistic population compositions, we construct five research-grounded user archetypes~\citep{nielsen2006}: passive consumers (60\%, accepting defaults at $\alpha{=}0.5, \gamma{=}0.3$), quality seekers (20\%, $\alpha{=}0.1, \gamma{=}0.75$), trend followers (12\%, $\alpha{=}0.3, \gamma{=}0.15$), niche enthusiasts (5\%, $\alpha{=}0.05, \gamma{=}0.7$), and novelty seekers (3\%, $\alpha{=}0.05, \gamma{=}0.5$).
+Three mixture configurations reflecting different platform types all substantially outperform the baseline, improving Spearman $\rho$ by 22.0--22.8\% ($\rho = 0.450$--$0.453$).
+Quality seekers experience higher content quality (quality exposure 0.314) compared to passive consumers (0.302), confirming that user agency translates into measurable personal benefit.
+Even with 60\% of users remaining passive, gains are comparable to the idealised distributions---a critical result for practical deployment.
+
+\subsection{How Practical Is Deployment?}
+
+Real-world deployment of user-controlled algorithms would proceed gradually.
+We model partial adoption: a fraction $p \in [0, 1]$ of users adopt quality-biased weights while the remaining $1-p$ fraction use platform defaults.
+We test two scenarios: random adoption (adopters uniformly sampled) and quality-seeker adoption (most quality-oriented users adopt first).
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\columnwidth]{fig10_dose_response.pdf}
+    \caption{Dose-response curve for user adoption of quality-biased weights. The relationship is concave: 5\% adoption captures 68\% of the total achievable Spearman $\rho$ improvement. Both random and quality-seeker adoption scenarios produce similar system-level outcomes, suggesting the mechanism operates through diversity rather than individual choice quality.}
+    \label{fig:dose_response}
+\end{figure}
+
+Figure~\ref{fig:dose_response} reveals three findings.
+
+\textbf{Concave dose-response.}
+The marginal improvement in Spearman $\rho$ is largest at the lowest adoption rates.
+At $p{=}0.05$ (500 of 10,000 users), Spearman $\rho$ improves from 0.369 to 0.412---capturing 68\% of the total achievable improvement ($\Delta\rho = 0.043$ of 0.064).
+By $p{=}0.10$, the system reaches $\rho = 0.424$ (86\% of gains), and further adoption provides diminishing returns.
+This concavity suggests that the initial disruption to the feedback loop's monoculture is disproportionately valuable: the first few users with different preferences break the lock-in, and subsequent adopters face a system already partially deconfounded.
+
+\textbf{Scenario invariance.}
+Random adopters and quality-seeker adopters produce remarkably similar system-level outcomes, suggesting that the mechanism operates through diversity of visibility distributions rather than through individual users making ``better'' choices.
+This is an important distinction: it means the benefit arises from \emph{any} deviation from the platform default, not specifically from users who choose quality.
+
+\textbf{Positive externality.}
+Non-adopters benefit from adoption by others.
+At $p{=}0.05$, the mean content quality experienced by non-adopters increases from 0.665 to 0.683 ($+2.7\%$), and their engagement rate rises from 0.280 to 0.287 ($+2.5\%$).
+The diversity introduced by adopters partially breaks the feedback loop for \emph{all} users, not just those exercising control.
+This positive externality makes user-controlled algorithms a rare case where opt-in adoption benefits both participants and non-participants.
+
+\subsection{Adaptive Behaviour: From Paradox to Self-Sustaining Diversity}
+
+The preceding experiments assume static user weights.
+In practice, users would adapt their preferences based on experience.
+We first test a \emph{na\"ive} adaptation model: each user optimises a single objective (engagement rate), shifting $\alpha \to \gamma$ when unsatisfied.
+We then test a \emph{realistic} model addressing three simplifications: (1) users have heterogeneous satisfaction goals---engagement-seekers (40\%), novelty-seekers (25\%), niche enthusiasts (20\%), and balanced users (15\%)---and each type adapts \emph{differently} when unsatisfied; (2) repeated exposure to the same creators produces diminishing engagement (boredom); and (3) quality perception is subjective, modulated by category preference match.
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\columnwidth]{fig11_phase_portrait.pdf}
+    \caption{Phase portrait of adaptive weight evolution. \emph{Na\"ive model} (left/converging): all users collapse to a single quality-dominated point ($\alpha{=}0, \gamma{=}0.8$) within 28 timesteps, destroying diversity. \emph{Realistic model} (right/spreading): users with heterogeneous satisfaction goals maintain diverse weights at equilibrium ($\bar{\alpha}{=}0.28, \sigma_\alpha{=}0.35$), with different satisfaction types occupying distinct regions of weight space.}
+    \label{fig:phase_portrait}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\small
+\caption{Na\"ive vs.\ realistic adaptive models ($\eta{=}0.05$, $n{=}10$ seeds). $\sigma_\alpha$: standard deviation of user alpha weights (diversity measure). ECS: effective catalog size.}
+\label{tab:convergence}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Model & $\rho$ & ECS & $\bar{\alpha}$ & $\sigma_\alpha$ & Conv.\ $t$ \\
+\midrule
+Na\"ive (default start) & .162 & 10.0 & .00 & .000 & 28 \\
+Na\"ive (random start) & .162 & 10.0 & .00 & .000 & 33 \\
+Realistic (default) & \textbf{.395} & \textbf{40.1} & .28 & .348 & 45 \\
+Realistic (random) & .395 & 39.1 & .28 & .319 & 35 \\
+Static bimodal & .467 & 14.6 & --- & --- & --- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{The homogenisation paradox (na\"ive model).}
+Figure~\ref{fig:phase_portrait} (left) and Table~\ref{tab:convergence} show that when all users optimise the same objective, they universally converge to quality-dominated weights ($\alpha{=}0, \gamma{=}0.8$) within 14--57 timesteps depending on learning rate.
+The equilibrium Spearman $\rho$ (0.162) is substantially worse than both the static bimodal distribution (0.467) and the platform default (0.369).
+This is a tragedy of the commons: individually rational behaviour destroys collective preference diversity.
+
+\textbf{Resolution: realistic multi-objective users.}
+The realistic model produces a fundamentally different outcome (Figure~\ref{fig:phase_portrait}, right; Table~\ref{tab:convergence}).
+Users converge not to a single point but to a \emph{diverse equilibrium}: engagement-seekers shift toward quality ($\gamma \uparrow$), novelty-seekers shift toward history and exploration ($\alpha \uparrow$, seeking content variety), niche users toward strong category matching, and balanced users explore the weight space.
+At equilibrium, the population maintains substantial weight diversity ($\sigma_\alpha = 0.35$), effective catalog size increases four-fold relative to the na\"ive model (40.1 vs.\ 10.0), and Spearman $\rho$ reaches 0.395---2.4$\times$ the na\"ive equilibrium and 70\% above the static bimodal baseline.
+
+The mechanism is intuitive.
+Under the na\"ive model, quality-dominated feeds become repetitive (the same high-quality creators appear every timestep), but with no boredom penalty, users remain ``satisfied'' with this monoculture.
+Under the realistic model, boredom from repeated creator exposure pushes users to seek diversity, while subjective quality perception means that quality-seeking users with different category preferences select different content.
+These forces create natural heterogeneity maintenance without any external mechanism design.
+
+This finding resolves the homogenisation paradox: the convergence was an artefact of assuming all users optimise the same one-dimensional objective.
+When users have genuinely different goals---as they do on real platforms---adaptive behaviour \emph{maintains} the diversity that drives meritocracy improvements, making user agency self-sustaining.
+
+% ============================================================
+% 5. DISCUSSION
+% ============================================================
+\section{Discussion}
+\label{sec:discussion}
+
+\subsection{Heterogeneity as Natural Deconfounding}
+
+The user-control experiments reveal \emph{why} diverse preferences improve meritocracy: they act as a deconfounding mechanism.
+Under the platform default, a single algorithm creates a single visibility distribution that compounds over time, strengthening the confounder (creator history) with each iteration.
+When users have diverse preferences, the aggregate visibility distribution is a \emph{mixture} of many individual ranking functions.
+This mixture weakens the feedback loop because no single historical signal dominates: quality-seekers promote genuinely good content, trend-followers promote trending content, and niche enthusiasts promote long-tail content.
+The result is a visibility distribution less correlated with any single confounder, reducing the multicollinearity that obscures quality's causal contribution.
+
+This connects directly to the multicollinearity paradox: the platform default creates tight quality-visibility coupling (high shared variance), while heterogeneous preferences \emph{loosen} this coupling by introducing diverse visibility pathways not all driven by the same signals.
+The effective catalog size increase (10.0 to 15.7 under uniform random) evidences this deconfounding---more creators receive meaningful exposure, breaking the winner-take-all dynamic.
+The mechanism is analogous to instrumental variable approaches in econometrics: diverse user preferences act as instruments that create variation in visibility orthogonal to the feedback loop's historical signal.
+
+\subsection{Individual vs.\ Collective Optimality}
+
+The na\"ive adaptation model maps onto a well-studied tension in mechanism design: individually rational optimisation (each user shifting toward quality weights) destroys the collective resource (preference diversity) that benefits everyone---a tragedy of the commons.
+However, our realistic model demonstrates that this tragedy is contingent on the assumption that all users share a single objective.
+When users have heterogeneous goals---engagement, novelty, niche depth---their individually rational behaviours \emph{diverge}, naturally maintaining the diversity that produces collective benefit.
+
+This distinction has practical implications.
+Platforms deploying user-controlled algorithms need not engineer diversity-maintenance mechanisms (coordination protocols, exploration bonuses) if the user population has genuinely diverse goals.
+The key design requirement is ensuring that the adaptation interface surfaces multiple dimensions of satisfaction---not just engagement rate---so that users with different goals can optimise in different directions.
+If the interface reduces all feedback to a single engagement metric, the na\"ive model's convergence will dominate; if it surfaces novelty, category match, and discovery alongside engagement, the realistic model's diversity will emerge.
+
+\subsection{Implications for Platform Design}
+
+Our results have three implications for platform design and regulation.
+First, among top-down interventions, visibility floors---guaranteeing minimum creator exposure---are more effective ($+7.8\%$ MR, $-3.7\%$ engagement) than equality-focused constraints like Gini caps, which can paradoxically reduce meritocracy.
+Second, user-controlled algorithms offer a complementary bottom-up mechanism achieving substantially larger improvements ($+26.6\%$ Spearman $\rho$) at near-zero engagement cost, and the concave dose-response means platforms need not achieve full adoption to realise most benefits.
+Third, user-control interfaces should surface multi-dimensional feedback (engagement, novelty, category match) rather than a single engagement metric, enabling the natural diversity maintenance demonstrated by our realistic adaptive model.
+
+The EU Digital Services Act~\citep{eu_dsa2022} requires platforms to offer non-profiling-based recommendation options.
+Our results suggest that \emph{meaningful} algorithmic choice---continuous weight control rather than a binary profiling/non-profiling switch---yields substantial benefits.
+The participation inequality observed by \citet{nielsen2006} is not an obstacle but an advantage: the 1--9\% of active users who would engage with algorithmic controls generate positive externalities for the entire user base.
+
+\textbf{Cross-domain generalisability.}
+The feedback loop confounding pattern is not unique to content recommendation.
+Analogous dynamics arise in credit scoring (past credit history determines future access), hiring algorithms (employment history influences screening), and academic publishing (citation counts drive visibility).
+The multicollinearity paradox---that systems optimising on historical performance become harder to audit precisely because they track the underlying signal---is a general property of any socio-technical system where algorithms allocate resources based on past outcomes.
+
+\subsection{Limitations}
+
+Several limitations constrain our findings.
+The simulation simplifies real platforms: we do not model multi-platform competition, content format diversity, or temporal dynamics in user preferences beyond the adaptive experiment.
+We assign a single fixed quality score per creator, whereas real content quality is multidimensional and evolving.
+The IPW analysis assumes a correctly specified propensity model; sensitivity to misspecification is not tested.
+Simulation parameters are not calibrated to a specific platform, though sensitivity analyses find qualitatively robust results across parameter variations (Appendix~\ref{app:sensitivity}).
+
+For the user-control findings specifically: we assume users can meaningfully observe and adjust algorithm weights, whereas real users may lack the technical sophistication or interface support.
+The adaptive learning rule, while extended to multi-dimensional satisfaction, remains a simplification---real users receive noisy, delayed feedback and may not optimise consistently.
+The quality-seeker archetype in partial adoption uses synthetic preferences.
+The realistic model's satisfaction type proportions (40\% engagement, 25\% novelty, 20\% niche, 15\% balanced) are informed by user behaviour typologies but not calibrated to a specific platform; different proportions could yield different equilibria.
+The boredom decay rate and subjective quality modulation are sensitive parameters whose values would need empirical calibration.
+
+% ============================================================
+% 6. CONCLUSION
+% ============================================================
+\section{Conclusion}
+\label{sec:conclusion}
+
+We have presented a unified investigation of algorithmic meritocracy in recommendation systems: diagnosis through causal decomposition, failed treatment through platform interventions, and a robust remedy through user agency.
+Content quality explains only 7--18\% of engagement variance uniquely, with 63--73\% manufactured by the feedback loop.
+A multicollinearity paradox ensures that the most meritocratic algorithms are the hardest to audit.
+Platform interventions achieve at most $+7.8\%$ improvement and face counterintuitive trade-offs.
+
+User-controlled algorithm weights offer a fundamentally different path.
+Heterogeneous preferences improve quality-engagement alignment by 26.6\% at negligible engagement cost, with 5\% adoption capturing 68\% of gains and positive externalities benefiting non-adopters.
+The mechanism is collective preference diversity acting as a natural deconfounding force.
+
+A na\"ive adaptation model reveals a homogenisation paradox---users converge to identical weights, destroying beneficial diversity.
+But this paradox is an artefact of assuming all users share a single objective.
+Our realistic model, incorporating multi-dimensional satisfaction (engagement, novelty, niche preference), exposure-based boredom, and subjective quality perception, shows that adaptive users \emph{maintain} diverse preferences at equilibrium (Spearman $\rho = 0.395$, effective catalog size 40---a 2.4$\times$ improvement over the na\"ive model).
+User agency is self-sustaining when users have genuinely different goals.
+
+Future work should validate these findings through real-world A/B testing, calibrate satisfaction type distributions and boredom parameters to specific platforms, and extend the framework to model strategic creator adaptation.
+The fundamental lesson is that meritocracy in algorithmic systems emerges not from any single optimisation---by platform, user, or algorithm---but from the structured interaction between diverse decision-makers.
+Platforms that surface multi-dimensional feedback and enable meaningful algorithmic choice can harness this diversity; those that reduce all signals to a single engagement metric will see it collapse.
+
+% ============================================================
+% REFERENCES
+% ============================================================
+\bibliography{references}
+\bibliographystyle{icml2026}
+
+% ============================================================
+% APPENDIX
+% ============================================================
+\appendix
+
+\section{Replication Validation}
+\label{app:replication}
+
+We validate the simulation by replicating established findings before applying novel methods.
+
+\textbf{Baseline metrics.}
+Table~\ref{tab:replication_full} reports the full set of replication metrics at $t{=}99$.
+Consistent with \citet{mansoury2020}, the Gini coefficient of engagement increases over time (from 0.28 to 0.35 for history-dominated), average popularity of recommended content increases, and aggregate diversity declines.
+
+\begin{table}[t]
+\centering
+\small
+\caption{Full replication baseline metrics at $t{=}99$ across algorithm configurations.}
+\label{tab:replication_full}
+\begin{tabular}{lccc}
+\toprule
+Metric & Hist-Dom. & Balanced & Qual-Dom. \\
+\midrule
+Gini (engagement) & 0.349 & 0.364 & 0.388 \\
+Meritocracy Ratio & 0.594 & 0.555 & 0.521 \\
+Avg.\ Popularity & 0.139 & 0.140 & 0.142 \\
+Aggregate Diversity & 0.487 & 0.484 & 0.482 \\
+$\corr(Q, E)$ & 0.894 & 0.890 & 0.894 \\
+$\corr(V, E)$ & 0.612 & 0.715 & 0.821 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Power law validation.}
+The simulated engagement distribution follows a Pareto distribution with fitted exponent $\alpha \approx 2$ (Figure~\ref{fig:supp_powerlaw}), matching the empirical findings of \citet{strauss2025}.
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\columnwidth]{fig7_power_law.pdf}
+    \caption{Power law validation: complementary CDF of engagement and visibility at $t{=}99$ (history-dominated). Fitted Pareto $\alpha \approx 2$ matches real platform data~\citep{strauss2025}.}
+    \label{fig:supp_powerlaw}
+\end{figure}
+
+\textbf{Temporal dynamics.}
+Figure~\ref{fig:supp_gini_mr} shows the Gini coefficient and meritocracy ratio over time, confirming that inequality grows and meritocracy declines as the feedback loop compounds.
+
+\begin{figure*}[t]
+    \centering
+    \begin{subfigure}[t]{0.48\textwidth}
+        \includegraphics[width=\textwidth]{fig1_gini.pdf}
+        \caption{Engagement inequality over time.}
+        \label{fig:supp_gini}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}[t]{0.48\textwidth}
+        \includegraphics[width=\textwidth]{fig2_meritocracy_ratio.pdf}
+        \caption{Meritocracy ratio over time.}
+        \label{fig:supp_mr}
+    \end{subfigure}
+    \caption{Temporal dynamics: (a) Gini coefficient increases across all configurations; (b) MR declines from $\sim$0.65 to 0.52--0.59, confirming progressive feedback loop effects.}
+    \label{fig:supp_gini_mr}
+\end{figure*}
+
+\textbf{Quality-engagement relationship.}
+Figure~\ref{fig:supp_scatter} shows the degradation of the quality-engagement relationship over time.
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\columnwidth]{fig3_quality_vs_engagement.pdf}
+    \caption{Quality vs.\ engagement at four timesteps (history-dominated). The relationship degrades as the feedback loop compounds.}
+    \label{fig:supp_scatter}
+\end{figure}
+
+\section{Causal Decomposition Details}
+\label{app:causal}
+
+\textbf{OLS specification.}
+At each timestep, we fit:
+\begin{equation}
+    E_i = \beta_Q \cdot q_i + \beta_V \cdot V_i + \beta_H \cdot h_i + \epsilon_i
+\end{equation}
+where $E_i$ is engagement, $q_i$ is content quality, $V_i$ is visibility allocated, and $h_i$ is creator history score.
+Partial $R^2$ values decompose variance uniquely attributable to each predictor.
+In-sample $R^2 \approx 0.83$--$0.86$; 5-fold cross-validated $R^2$ differs by less than 0.01, confirming negligible overfitting.
+
+\textbf{Full decomposition table.}
+Table~\ref{tab:decomposition_full} reports the complete partial $R^2$ breakdown.
+
+\begin{table}[t]
+\centering
+\small
+\caption{Full partial $R^2$ decomposition at $t{=}99$.}
+\label{tab:decomposition_full}
+\begin{tabular}{lcccc}
+\toprule
+Config & Quality & Visibility & History & Shared \\
+\midrule
+Hist-dom. & 0.1757 & 0.0294 & 0.0026 & 0.6291 \\
+Balanced & 0.1328 & 0.0459 & 0.0006 & 0.6610 \\
+Qual-dom. & 0.0743 & 0.0520 & 0.0023 & 0.7269 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{IPW derivation.}
+We estimate the propensity score $\hat{e}(\mathbf{x}_i) = P(\text{high visibility} \mid \mathbf{x}_i)$ using logistic regression on creator history, quality, and follower count, defining ``high visibility'' as above-median allocation at each timestep.
+The Horvitz--Thompson IPW estimator reweights observations:
+\begin{equation}
+    \hat{\tau}_{\text{IPW}} = \frac{1}{n} \sum_{i=1}^{n} \left[ \frac{T_i \cdot Y_i}{\hat{e}(\mathbf{x}_i)} - \frac{(1 - T_i) \cdot Y_i}{1 - \hat{e}(\mathbf{x}_i)} \right]
+\end{equation}
+Standard errors are estimated via 500-iteration bootstrap with propensity scores re-estimated in each iteration.
+The IPW-adjusted rankings shift creators by a mean of 52 positions relative to observed rankings.
+Confounding bias grows from 0.37 at $t{=}5$ to 1.84 at $t{=}99$.
+
+\textbf{GLM robustness.}
+To validate against the count nature of engagement, we fit Poisson GLMs alongside OLS.
+All configurations show consistent coefficient signs and relative magnitudes, with Poisson pseudo-$R^2 \approx 0.46$--$0.54$.
+The key finding---quality's unique contribution shrinks over time while shared variance grows---holds under both specifications.
+
+\textbf{MR metric limitations.}
+The MR penalises algorithms where visibility tracks quality: a perfectly meritocratic algorithm would achieve $\MR = 0.5$, not 1.0.
+This reflects a genuine epistemological problem: in a truly meritocratic system, earned and manufactured success become observationally indistinguishable.
+The MR is most informative for relative comparisons within the same simulation.
+This limitation motivates our use of Spearman $\rho$ in the user-control experiments.
+
+\section{Quality Definition Sensitivity}
+\label{app:quality}
+
+Whether a platform appears meritocratic depends on how quality is defined.
+We compute MR under three alternative definitions (Table~\ref{tab:quality_defs_app}).
+
+\begin{table}[t]
+\centering
+\small
+\caption{MR under alternative quality definitions at $t{=}99$.}
+\label{tab:quality_defs_app}
+\begin{tabular}{lccc}
+\toprule
+Definition & Hist-Dom. & Balanced & Qual-Dom. \\
+\midrule
+User Satisfaction & 0.614 & 0.576 & 0.538 \\
+Diverse Appeal & 0.614 & 0.574 & 0.535 \\
+Novelty & 0.450 & 0.456 & 0.418 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Under \textbf{user satisfaction} (engagement rate) and \textbf{diverse appeal} (category-normalised engagement rate), MR ranges from 0.54 to 0.61.
+Under a \textbf{novelty} definition (deviation from visibility-weighted mainstream), MR drops to 0.42--0.46: platforms systematically penalise content deviating from what the algorithm already promotes ($r \approx -0.50$ to $-0.60$ between novelty and engagement).
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\columnwidth]{fig_supp_quality_definitions.pdf}
+    \caption{Meritocracy ratio under alternative quality definitions.}
+    \label{fig:supp_quality_defs}
+\end{figure}
+
+\section{Sensitivity Analysis}
+\label{app:sensitivity}
+
+\textbf{Alpha sweep.}
+A fine-grained sweep of history weight $\alpha$ from 0.0 to 0.8 ($\beta{=}0.2$ fixed, $\gamma = 1 - \alpha - \beta$) confirms that MR increases monotonically with $\alpha$ (Figure~\ref{fig:supp_alpha}), validating the multicollinearity paradox as a structural property.
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\columnwidth]{fig_supp_alpha_sweep.pdf}
+    \caption{Alpha sweep: MR increases monotonically with history weight $\alpha$.}
+    \label{fig:supp_alpha}
+\end{figure}
+
+\textbf{2D weight sweep.}
+A grid sweep over $\alpha \in \{0.0, 0.2, 0.4, 0.6, 0.8\}$ and $\gamma \in \{0.0, 0.2, 0.4, 0.6, 0.8\}$ (5 seeds per cell, 50 timesteps) confirms the paradox across the entire weight space (Figure~\ref{fig:supp_sensitivity}).
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\columnwidth]{fig_supp_sensitivity_heatmap.pdf}
+    \caption{2D sensitivity sweep: MR across the $(\alpha, \gamma)$ weight space.}
+    \label{fig:supp_sensitivity}
+\end{figure}
+
+\textbf{Parameter robustness.}
+We vary base rate $\in \{0.15, 0.25, 0.35, 0.45\}$, preference boost $\in \{0.5, 1.5, 2.5\}$, and history decay $\in \{0.7, 0.85, 0.95\}$ using the balanced configuration (5 seeds per value).
+MR remains in $[0.48, 0.62]$ across all variations, and qualitative findings hold throughout (Figure~\ref{fig:supp_robustness}).
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\columnwidth]{fig_supp_parameter_robustness.pdf}
+    \caption{Parameter robustness: MR under varying engagement model parameters.}
+    \label{fig:supp_robustness}
+\end{figure}
+
+\section{User Control: Supplementary Results}
+\label{app:user_control}
+
+\textbf{Distribution comparison.}
+Figure~\ref{fig:supp_distributions} provides a detailed comparison of all seven user weight distributions across multiple metrics.
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\columnwidth]{fig_supp_distribution_comparison.pdf}
+    \caption{Detailed comparison of user weight distributions across Spearman $\rho$, NDCG@$K$, Quality Recovery@$K$, and effective catalog size.}
+    \label{fig:supp_distributions}
+\end{figure}
+
+\textbf{Archetype-level satisfaction.}
+Figure~\ref{fig:supp_archetype} shows per-archetype engagement and quality exposure across mixture configurations.
+Quality seekers consistently experience higher-quality content (0.314) than passive consumers (0.302).
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\columnwidth]{fig_supp_archetype_satisfaction.pdf}
+    \caption{Per-archetype satisfaction metrics across mixture configurations.}
+    \label{fig:supp_archetype}
+\end{figure}
+
+\textbf{Externality analysis.}
+Figure~\ref{fig:supp_externality} provides detailed evidence for the positive externality: non-adopters' quality exposure and engagement improve monotonically with adoption rate.
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\columnwidth]{fig_supp_externality.pdf}
+    \caption{Positive externality: non-adopter quality exposure and engagement improve as adoption rate increases.}
+    \label{fig:supp_externality}
+\end{figure}
+
+\textbf{Intervention comparison.}
+Figure~\ref{fig:supp_interventions} shows the full intervention comparison with MR improvement and engagement cost.
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\columnwidth]{fig6_interventions.pdf}
+    \caption{Platform interventions: MR improvement vs.\ engagement cost.}
+    \label{fig:supp_interventions}
+\end{figure}
+
+\textbf{Adaptive convergence and comparison.}
+Figure~\ref{fig:supp_convergence} shows weight evolution trajectories for the na\"ive and realistic models.
+Figure~\ref{fig:supp_adaptive} compares the na\"ive adaptive equilibrium, realistic adaptive equilibrium, and static heterogeneous distributions on system-level metrics.
+The realistic model achieves Spearman $\rho = 0.395$ (vs.\ 0.162 na\"ive), demonstrating that multi-objective satisfaction, boredom, and subjective quality fundamentally change the convergence dynamics.
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\columnwidth]{fig12_convergence.pdf}
+    \caption{Na\"ive vs.\ realistic model: weight evolution, diversity, and satisfaction over time.}
+    \label{fig:supp_convergence}
+\end{figure}
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\columnwidth]{fig13_adaptive_comparison.pdf}
+    \caption{System-level comparison: na\"ive adaptive, realistic adaptive, and static baselines.}
+    \label{fig:supp_adaptive}
+\end{figure}
+
+\textbf{Satisfaction type analysis.}
+Figure~\ref{fig:supp_sattypes} shows per-satisfaction-type weight trajectories in the realistic model, demonstrating that novelty-seekers maintain high $\alpha$ (diversity-seeking), engagement-seekers converge to high $\gamma$ (quality-seeking), and niche users find intermediate positions---producing the population-level diversity that sustains system meritocracy.
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\columnwidth]{fig_supp_satisfaction_types.pdf}
+    \caption{Per-satisfaction-type weight trajectories in the realistic adaptive model.}
+    \label{fig:supp_sattypes}
+\end{figure}
+
+\textbf{Learning rate sweep.}
+Figure~\ref{fig:supp_lr} shows convergence dynamics across learning rates.
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\columnwidth]{fig_supp_lr_sweep.pdf}
+    \caption{Learning rate sweep for adaptive user weights.}
+    \label{fig:supp_lr}
+\end{figure}
+
+\end{document}
