@@ -2,10 +2,9 @@
 
 **Causal Decomposition and User-Controlled Recommendations**
 
-![Python](https://img.shields.io/badge/Python-3.10+-3776AB?logo=python&logoColor=white)
-![DoWhy](https://img.shields.io/badge/Causal-DoWhy%20%2F%20EconML-1f77b4)
-![Imperial](https://img.shields.io/badge/Imperial%20College-ELEC70122-003E74)
-![License](https://img.shields.io/badge/License-MIT-green)
+<p align="center">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/meritocracy-figure-dark.svg"><img src="docs/meritocracy-figure-light.svg" width="620" alt="Of 100 dots of engagement, 7 to 18 are earned by quality alone. The rest are tangled up with what the algorithm chose to show."></picture>
+</p>
 
 > Recommendation algorithms claim to surface the best content. This paper formally tests that claim — and proposes a remedy.
 
